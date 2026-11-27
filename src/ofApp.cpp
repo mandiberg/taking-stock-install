@@ -40,7 +40,9 @@ std::string ofApp::findAudioFile(const std::string& clusterNo) const {
 }
 
 void ofApp::startAudioForArrangement(float initialVolume) {
+    auto stopEvent = Diag::monitor().beginPortEvent(Diag::PortEventKind::AudioStop);
     audioPlayer.stop();
+    Diag::monitor().endPortEvent(std::move(stopEvent));
     currentAudioFileName = "";
     if (config.audioPath.empty()) return;
 
@@ -56,14 +58,17 @@ void ofApp::startAudioForArrangement(float initialVolume) {
 
     audioVolume = initialVolume;
     currentAudioFileName = ofFile(audioPath).getFileName();
+    auto startEvent = Diag::monitor().beginPortEvent(Diag::PortEventKind::AudioStart);
+    bool audioLoaded = false;
     {
         auto t0 = Diag::Clock::now();
-        audioPlayer.load(audioPath);
+        audioLoaded = audioPlayer.load(audioPath);
         Diag::monitor().noteAudioLoad(Diag::msSince(t0));
     }
     audioPlayer.setLoop(true);
     audioPlayer.setVolume(audioVolume);
     audioPlayer.play();
+    Diag::monitor().endPortEvent(std::move(startEvent), audioLoaded ? "load_ok" : "load_failed");
 }
 
 void ofApp::beginAudioFade(float targetVolume) {

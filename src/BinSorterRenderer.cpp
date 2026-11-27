@@ -225,9 +225,11 @@ void BinSorterRenderer::update() {
     // Clear deferred slots from previous frame's swap (not same frame - avoids Bus error 10)
     if (!didSwapThisFrame && !slotsPendingDeletion.empty()) {
         const int n = (int)slotsPendingDeletion.size();
+        auto event = Diag::monitor().beginPortEvent(Diag::PortEventKind::SlotDestroy);
         auto t0 = Diag::Clock::now();
         slotsPendingDeletion.clear();
         Diag::monitor().noteDestroy(Diag::msSince(t0), n);
+        Diag::monitor().endPortEvent(std::move(event));
     }
     didSwapThisFrame = false;
 

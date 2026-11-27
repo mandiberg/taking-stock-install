@@ -16,10 +16,12 @@
 #include "ofMain.h"
 
 #include <atomic>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <sstream>
 #include <thread>
 #include <string>
@@ -40,6 +42,9 @@ constexpr bool ENABLE_PERIODIC_SNAPSHOTS = false;
 constexpr double SNAPSHOT_INTERVAL_SEC = 1800.0;
 constexpr double FIRST_SNAPSHOT_SEC = 120.0;
 constexpr double PORT_SPACE_INTERVAL_SEC = 24.0 * 60.0 * 60.0;
+constexpr double PORT_EVENT_INTERVAL_SEC = 15.0 * 60.0;
+constexpr double PORT_EVENT_WARMUP_SEC = 60.0;
+constexpr double PORT_EVENT_FOLLOWUP_SEC = 60.0;
 constexpr double HITCH_LOG_MS = 250.0;
 constexpr int MAX_HITCH_LOGS_PER_INTERVAL = 20;
 constexpr double SLOW_LOAD_LOG_MS = 1000.0;
@@ -132,13 +137,20 @@ inline ProcStats readProcStats() {
 
     vm_statistics64_data_t vs;
     mach_msg_type_number_t vsCount = HOST_VM_INFO64_COUNT;
-    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vs, &vsCount) == KERN_SUCCESS) {
+    const host_t host = mach_host_self();
+    const kern_return_t hostResult = host_statistics64(host, HOST_VM_INFO64, (host_info64_t)&vs, &vsCount);
+    const kern_return_t releaseResult = mach_port_deallocate(mach_task_self(), host);
+    if (releaseResult != KERN_SUCCESS)
+        ofLogError("Diag") << "Could not release host port: " << mach_error_string(releaseResult);
+    if (hostResult == KERN_SUCCESS) {
         const double page = (double)vm_page_size;
         s.sysWiredMB = vs.wire_count * page / MB;
         s.sysCompressorMB = vs.compressor_page_count * page / MB;
         s.sysFreeMB = vs.free_count * page / MB;
         s.swapouts = (long long)vs.swapouts;
         s.pageouts = (long long)vs.pageouts;
+    } else {
+        ofLogError("Diag") << "host_statistics64 failed: " << mach_error_string(hostResult);
     }
 
     xsw_usage swap;
@@ -182,6 +194,16 @@ struct AudioCounts {
     long long retainedBufferBytes = 0;
 };
 
+enum class PortEventKind { VideoLoad, VideoClose, SlotDestroy, AudioStop, AudioStart, Count };
+using PortIdentity = std::pair<mach_port_name_t, natural_t>;
+using PortEntries = std::map<PortIdentity, mach_port_type_t>;
+
+struct PortEvent {
+    PortEventKind kind = PortEventKind::VideoLoad;
+    unsigned long long id = 0;
+    PortEntries before;
+};
+
 class Monitor {
 public:
     ~Monitor() {
@@ -210,6 +232,7 @@ public:
         lastFrameStart_ = now;
         lastBeatMs_ = nowMs();
         cur_ = FrameTimes{};
+        checkPortEventFollowups(now);
     }
 
     FrameTimes& cur() { return cur_; }
@@ -256,6 +279,48 @@ public:
     }
     void noteTransition() { ++transitions_; }
     void notePreloadStall() { ++preloadStalls_; }
+
+    PortEvent beginPortEvent(PortEventKind kind) {
+        PortEvent event;
+        event.kind = kind;
+        if (!started_) return event;
+        const auto now = Clock::now();
+        const auto index = static_cast<size_t>(kind);
+        if (std::chrono::duration<double>(now - startTime_).count() < PORT_EVENT_WARMUP_SEC ||
+            (portEventSampled_[index] &&
+             std::chrono::duration<double>(now - lastPortEvent_[index]).count() < PORT_EVENT_INTERVAL_SEC))
+            return event;
+        portEventSampled_[index] = true;
+        lastPortEvent_[index] = now;
+        double readMs = 0;
+        if (!readPortEntries(event.before, readMs)) return event;
+        event.id = ++portEventId_;
+        writePortEvent(event.id, kind, "before", event.before, {}, readMs, "n/a");
+        return event;
+    }
+
+    void endPortEvent(PortEvent event, const char* outcome = "n/a") {
+        if (!event.id) return;
+        PortEntries after;
+        double readMs = 0;
+        if (!readPortEntries(after, readMs)) return;
+        PortEntries added, removed;
+        for (const auto& entry : after)
+            if (!event.before.count(entry.first)) added.insert(entry);
+        for (const auto& entry : event.before)
+            if (!after.count(entry.first)) removed.insert(entry);
+        writePortEvent(event.id, event.kind, "after", after, added, readMs, outcome);
+        writePortEvent(event.id, event.kind, "removed", after, removed, readMs, outcome);
+        PendingPortEvent pending;
+        pending.id = event.id;
+        pending.kind = event.kind;
+        pending.due = Clock::now() + std::chrono::duration_cast<Clock::duration>(
+            std::chrono::duration<double>(PORT_EVENT_FOLLOWUP_SEC));
+        pending.added = std::move(added);
+        pending.before = std::move(event.before);
+        pending.after = std::move(after);
+        pendingPortEvents_.push_back(std::move(pending));
+    }
 
     // ---- reporting -------------------------------------------------------
     bool reportDue() const {
@@ -401,6 +466,95 @@ public:
     }
 
 private:
+    struct PendingPortEvent {
+        unsigned long long id = 0;
+        PortEventKind kind = PortEventKind::VideoLoad;
+        Clock::time_point due;
+        PortEntries added;
+        PortEntries before;
+        PortEntries after;
+    };
+
+    static const char* portEventName(PortEventKind kind) {
+        switch (kind) {
+            case PortEventKind::VideoLoad: return "video_load";
+            case PortEventKind::VideoClose: return "video_close";
+            case PortEventKind::SlotDestroy: return "slot_destroy";
+            case PortEventKind::AudioStop: return "audio_stop";
+            case PortEventKind::AudioStart: return "audio_load_play";
+            case PortEventKind::Count: break;
+        }
+        return "invalid";
+    }
+
+    bool readPortEntries(PortEntries& entries, double& elapsedMs) {
+        const auto start = Clock::now();
+        ipc_info_space_t space{};
+        ipc_info_name_array_t names = nullptr;
+        ipc_info_tree_name_array_t tree = nullptr;
+        mach_msg_type_number_t nameCount = 0, treeCount = 0;
+        const kern_return_t result = mach_port_space_info(
+            mach_task_self(), &space, &names, &nameCount, &tree, &treeCount);
+        if (result == KERN_SUCCESS) {
+            for (mach_msg_type_number_t i = 0; i < nameCount; ++i) {
+                if (names[i].iin_type != MACH_PORT_TYPE_NONE)
+                    entries.emplace(PortIdentity{names[i].iin_name, names[i].iin_object}, names[i].iin_type);
+            }
+        } else {
+            ofLogError("Diag") << "Event mach_port_space_info failed: " << mach_error_string(result);
+        }
+        if (names) vm_deallocate(mach_task_self(), (vm_address_t)names, nameCount * sizeof(*names));
+        if (tree) vm_deallocate(mach_task_self(), (vm_address_t)tree, treeCount * sizeof(*tree));
+        elapsedMs = msSince(start);
+        return result == KERN_SUCCESS;
+    }
+
+    void writePortEvent(unsigned long long id, PortEventKind kind, const char* phase,
+                        const PortEntries& entries, const PortEntries& selected,
+                        double readMs, const char* outcome) {
+        const std::string path = dir_ + "/portevents_" + stamp_ + ".txt";
+        std::ofstream out(path, std::ios::app);
+        if (!out) {
+            ofLogError("Diag") << "Could not write Mach port event log: " << path;
+            return;
+        }
+        size_t receiveCount = 0;
+        for (const auto& entry : entries)
+            if (entry.second & MACH_PORT_TYPE_RECEIVE) ++receiveCount;
+        out << "timestamp=" << ofGetTimestampString("%Y-%m-%dT%H:%M:%S")
+            << " uptime_seconds=" << std::fixed << std::setprecision(3)
+            << std::chrono::duration<double>(Clock::now() - startTime_).count()
+            << " event=" << id << " kind=" << portEventName(kind) << " phase=" << phase
+            << " outcome=" << outcome << " named=" << entries.size() << " receive=" << receiveCount
+            << " snapshot_ms=" << readMs << " selected=" << selected.size() << " entries=";
+        for (const auto& entry : selected)
+            out << "0x" << std::hex << entry.first.first << "/0x" << entry.first.second
+                << "/0x" << entry.second << std::dec << ";";
+        out << "\n";
+        out.flush();
+        if (!out) ofLogError("Diag") << "Error writing Mach port event log: " << path;
+    }
+
+    void checkPortEventFollowups(Clock::time_point now) {
+        for (auto it = pendingPortEvents_.begin(); it != pendingPortEvents_.end();) {
+            if (now < it->due) { ++it; continue; }
+            PortEntries current, surviving, delayed;
+            double readMs = 0;
+            if (readPortEntries(current, readMs)) {
+                for (const auto& entry : it->added) {
+                    const auto found = current.find(entry.first);
+                    if (found != current.end()) surviving.insert(*found);
+                }
+                for (const auto& entry : current)
+                    if (!it->before.count(entry.first) && !it->after.count(entry.first))
+                        delayed.insert(entry);
+                writePortEvent(it->id, it->kind, "followup", current, surviving, readMs, "n/a");
+                writePortEvent(it->id, it->kind, "delayed", current, delayed, readMs, "n/a");
+            }
+            it = pendingPortEvents_.erase(it);
+        }
+    }
+
     struct Row {
         std::vector<std::pair<std::string, std::string>> cols;
         void add(const std::string& k, const std::string& v) { cols.emplace_back(k, v); }
@@ -648,6 +802,10 @@ private:
     bool headerWritten_ = false;
     std::string stamp_, dir_, csvPath_;
     ProcStats prevProc_;
+    std::array<Clock::time_point, static_cast<size_t>(PortEventKind::Count)> lastPortEvent_{};
+    std::array<bool, static_cast<size_t>(PortEventKind::Count)> portEventSampled_{};
+    unsigned long long portEventId_ = 0;
+    std::vector<PendingPortEvent> pendingPortEvents_;
 
     Stat frames_, frameDt_, updates_, renderers_, draws_, publishes_, gpuFinish_;
     Stat loads_, closes_, destroys_, audioLoads_;
@@ -674,9 +832,11 @@ struct ScopedMs {
 };
 
 inline bool loadVideo(ofVideoPlayer& p, const std::string& path) {
+    auto event = monitor().beginPortEvent(PortEventKind::VideoLoad);
     auto t0 = Clock::now();
     bool ok = p.load(path);
     monitor().noteLoad(msSince(t0), ok, path);
+    monitor().endPortEvent(std::move(event), ok ? "ok" : "failed");
     return ok;
 }
 
@@ -690,9 +850,11 @@ inline void updateVideo(ofVideoPlayer& p, bool currentPlayer, const std::string&
 }
 
 inline void closeVideo(ofVideoPlayer& p) {
+    auto event = monitor().beginPortEvent(PortEventKind::VideoClose);
     auto t0 = Clock::now();
     p.close();
     monitor().noteClose(msSince(t0));
+    monitor().endPortEvent(std::move(event));
 }
 
 }  // namespace Diag
