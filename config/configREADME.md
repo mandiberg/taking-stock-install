@@ -20,7 +20,7 @@ config/
 
 **system_config.txt** holds the settings that belong to the machine and installation rather than to a particular display setup. It is always loaded from `config/system_config.txt`. It selects which window config to load with `WINDOW_CONFIG` (see System config).
 
-**Window configs** hold the settings for one display/installation template (canvas size, layout generation, select filters, audio routing, and so on). Canonical templates live in `canonical_configs/`; your own variations go in `custom_configs/`. Copy a canonical file into `custom_configs/` and give it a new name to make a variation.
+**Window configs** hold the settings for one display/installation template (canvas size, layout generation, select filters, and so on). Canonical templates live in `canonical_configs/`; your own variations go in `custom_configs/`. Copy a canonical file into `custom_configs/` and give it a new name to make a variation.
 
 ## RULES
 
@@ -34,15 +34,15 @@ config/
 
 | File              | Settings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| system_config.txt | `WINDOW_CONFIG`, `OUTPUT_MODE`, `SYPHON_NAME`, `PREVIEW_WIDTH`, `PREVIEW_HEIGHT`, `WINDOW_DECORATED`, `VIDEO_ASSET_PATH`, `VIDEOS_CSV_PATH`, `ARRANGEMENTS_PATH`, `AUDIO_PATH`, `CYCLE_RESET_DURATION`, `CYCLE_RESET_COUNT`, `MIN_VIDEO_LENGTH`, `SCALE_SELECT`, `RATIO_ROUND_DECIMALS`, `AUDIO_DEVICE`, `SECONDARY_WINDOW_ENABLED`, `SECONDARY_WINDOW_WIDTH`, `SECONDARY_WINDOW_HEIGHT`                                                                                                                                                                                                   |
-| window config     | `BOX_WIDTH`, `BOX_HEIGHT`, `VIDEO_FADE_DURATION`, `AUDIO_FADE_DURATION`, `AUDIO_SURROUND`, `AUDIO_CHANNEL_MAP`, `AUDIO_CHANNEL_GAINS`, `KEY_VIDEO_MIN_LENGTH`, `SELECT_MODE`, `SELECT`, `EXPAND_RANGE`, `EXPAND_FALLBACK`, `PACKING_STOP_AREA`, `ITEM_BREAK_SCALE`, `ITEM_BREAK_CHANCE`, `BREAK_BOX_MIN_ITEMS`, `BREAK_BOX_MAX_ITEMS`, `BREAK_BOX_FILL_ATTEMPTS`, `IGNORE_FINGERPRINT`, `LAYOUT_MAX_ATTEMPTS`, `LAYOUT_STALE_THRESHOLD`, `LAYOUT_PHASES`, `PLACEMENT_AREA_EXPONENT`, `PLACEMENT_TOP_K`, `WEIGHT_NORMALIZATION`, `MAX_ITEMS`, `HEAVY_LAYOUT_ITEMS`, `AFTER_HEAVY_MAX_ITEMS` |
+| system_config.txt | `WINDOW_CONFIG`, `OUTPUT_MODE`, `SYPHON_NAME`, `PREVIEW_WIDTH`, `PREVIEW_HEIGHT`, `WINDOW_DECORATED`, `VIDEO_ASSET_PATH`, `VIDEOS_CSV_PATH`, `ARRANGEMENTS_PATH`, `AUDIO_PATH`, `CYCLE_RESET_DURATION`, `CYCLE_RESET_COUNT`, `MIN_VIDEO_LENGTH`, `SCALE_SELECT`, `RATIO_ROUND_DECIMALS`, `AUDIO_SURROUND`, `AUDIO_FADE_DURATION`, `AUDIO_CHANNEL_MAP`, `AUDIO_CHANNEL_GAINS`, `AUDIO_DEVICE`, `SECONDARY_WINDOW_ENABLED`, `SECONDARY_WINDOW_WIDTH`, `SECONDARY_WINDOW_HEIGHT` |
+| window config     | `BOX_WIDTH`, `BOX_HEIGHT`, `VIDEO_FADE_DURATION`, `KEY_VIDEO_MIN_LENGTH`, `SELECT_MODE`, `SELECT`, `EXPAND_RANGE`, `EXPAND_FALLBACK`, `PACKING_STOP_AREA`, `ITEM_BREAK_SCALE`, `ITEM_BREAK_CHANCE`, `BREAK_BOX_MIN_ITEMS`, `BREAK_BOX_MAX_ITEMS`, `BREAK_BOX_FILL_ATTEMPTS`, `IGNORE_FINGERPRINT`, `LAYOUT_MAX_ATTEMPTS`, `LAYOUT_STALE_THRESHOLD`, `LAYOUT_PHASES`, `PLACEMENT_AREA_EXPONENT`, `PLACEMENT_TOP_K`, `WEIGHT_NORMALIZATION`, `MAX_ITEMS`, `HEAVY_LAYOUT_ITEMS`, `AFTER_HEAVY_MAX_ITEMS` |
 
 
 Technically any setting is read from either file; the table is the intended layout. Settings the app does not recognize are ignored, but each one logs a warning at startup naming the setting and the file it is in (e.g. `Unknown setting 'PACKING_STOP_ARA' in window_config.txt`). Deprecated settings that are now hard-coded get their own warning pointing to HARD-CODED SETTINGS. `WINDOW_CONFIG` inside a window config is also ignored with a warning, since it is only read from system_config.txt.
 
 ## SYSTEM CONFIG
 
-These settings belong in `system_config.txt`. Section order below matches that file: which window config to load, how the canvas is displayed, asset paths, cycle reset, video selection, keyboard controls, the audio output device, and the secondary window.
+These settings belong in `system_config.txt`. Section order below matches that file: which window config to load, how the canvas is displayed, asset paths, cycle reset, video selection, keyboard controls, audio, and the secondary window.
 
 ### WINDOW CONFIG
 
@@ -101,7 +101,7 @@ All paths are relative to the `config/` folder that holds system_config.txt. Sin
 **VIDEO_ASSET_PATH** = This is a path to the folder which contains all the video files that will be used in the render
 **VIDEOS_CSV_PATH** = This is a path to the csv file which contains all the information about the video files that will be used in the render
 **ARRANGEMENTS_PATH** = This is a path to the folder where all generated arrangements will be saved.
-**AUDIO_PATH** = This is a path to the folder which contains all the audio files used for playback. The app matches each arrangement's key video `cluster_no` value against filenames in this folder — any file whose name contains the `cluster_no` string is used as that arrangement's audio.
+**AUDIO_PATH** = Base path to the audio directory. The app appends `stereo` or `quad` automatically depending on `AUDIO_SURROUND`, so the actual search folder is `AUDIO_PATH/stereo` when `AUDIO_SURROUND = false` and `AUDIO_PATH/quad` when `AUDIO_SURROUND = true`. The app matches each arrangement's key video `cluster_no` value against filenames in that subfolder — any file whose name contains the `cluster_no` string is used as that arrangement's audio.
 
 ### CYCLE INFO
 
@@ -130,9 +130,46 @@ These are keyboard shortcuts, listed as comments in `system_config.txt`. They ar
 **s**: export image
 **r**: regenerate layout
 
-### AUDIO DEVICE
+### AUDIO
 
-**AUDIO_DEVICE** = The exact name of the audio output device to target, as shown in **Audio MIDI Setup** (open via Spotlight → "Audio MIDI Setup"). Leave empty to use the macOS system default output device. If the named device is not found at startup, the app logs a warning and falls back to the system default without crashing. The device must be configured to the correct channel count in Audio MIDI Setup before the app starts — for quad output this means the device must be set to a 4-channel format. Surround, channel map, and gains are window-config settings; the quad setup checklist is under Audio in Window config.
+Each arrangement plays one audio file tied to its key video. The app reads the key video's `cluster_no` value from `installation.csv`, then searches `AUDIO_PATH/stereo` or `AUDIO_PATH/quad` (depending on `AUDIO_SURROUND`) for any file whose name contains that string. The first match is played looping for the duration of the arrangement. If no matching file is found, the arrangement plays silently.
+
+During a transition, the current audio fades out at the start of the visual fade, and the new audio fades in from silence once the screen is black.
+
+**AUDIO_SURROUND** = Options: [true, false] Controls both the audio file subfolder and the playback mode. When `true`, the app reads from `AUDIO_PATH/quad` and copies file channels onto device outputs using `AUDIO_CHANNEL_MAP` (or straight through if the map is empty), opening the mixer's link to that device at the device's real channel count. This is required because the mixer otherwise downmixes to stereo. A Scarlett 4i4 reports 6 channels (analog outputs 1–4 plus loopback 5–6); the four file channels land on analog 1–4 and the loopback pair stays silent. The file is resampled to the device sample rate. The device must report at least 4 channels, or the app logs an error and does not play that file. A file with fewer than 4 channels falls back to its native format. When `false`, the app reads from `AUDIO_PATH/stereo` and audio plays in the file's native stereo (or mono) format. (default = false)
+
+**AUDIO_FADE_DURATION** = Duration in seconds for the audio fade in and fade out during a transition. Set to `0` for an instant audio cut while the visuals still fade. (default = 1.0)
+
+**AUDIO_CHANNEL_MAP** = Defines, for each output channel position, which **source file channel** to read from (0-based index). This lets you reorder channels without re-exporting the audio file. The number of entries should match the output channel count (2 for stereo, 4 for quad). Entries beyond the output channel count are ignored. If this setting is omitted or left empty, a pass-through identity map is used (output channel N reads from source channel N).
+
+The quad output channel order when `AUDIO_SURROUND = true` follows the WAV/FFmpeg standard:
+
+
+| Output index | Speaker     | Abbreviation |
+| ------------ | ----------- | ------------ |
+| 0            | Front Left  | FL           |
+| 1            | Front Right | FR           |
+| 2            | Back Left   | BL           |
+| 3            | Back Right  | BR           |
+
+
+The clockwise room cycle (FL → FR → BR → BL) maps to indices `0, 1, 3, 2`.
+
+**Example** — swap back left and back right: `AUDIO_CHANNEL_MAP = [0, 1, 3, 2]`
+
+**AUDIO_CHANNEL_GAINS** = Per-output-channel gain multiplier. Each value is applied to the corresponding output channel's samples at load time (not in real time), so there is no CPU overhead during playback. Values range from `0.0` (silence) to `1.0` (full). Values above `1.0` are technically valid but may clip. The number of entries should match the output channel count; entries beyond that are ignored. If omitted, all channels play at gain `1.0`.
+
+**Example** — pull back the rear speakers slightly: `AUDIO_CHANNEL_GAINS = [1.0, 1.0, 0.8, 0.8]`
+
+**AUDIO_DEVICE** = The exact name of the audio output device to target, as shown in **Audio MIDI Setup** (open via Spotlight → "Audio MIDI Setup"). Leave empty to use the macOS system default output device. If the named device is not found at startup, the app logs a warning and falls back to the system default without crashing. The device must be configured to the correct channel count in Audio MIDI Setup before the app starts — for quad output this means the device must be set to a 4-channel format.
+
+> **Quad setup checklist:**
+>
+> 1. Connect your 4-channel interface or amplifier.
+> 2. Open **Audio MIDI Setup** and confirm the device's output stream. A Scarlett 4i4 4th Gen stays at 6 channels (analog 1–4, loopback 5–6); do not try to force it to 4. Match the sample rate you want to play at (usually 48000 Hz).
+> 3. Set `AUDIO_DEVICE` in `system_config.txt` to the exact device name shown (e.g. `Scarlett 4i4 4th Gen`).
+> 4. Set `AUDIO_SURROUND = true` in `system_config.txt` and configure `AUDIO_CHANNEL_MAP` / `AUDIO_CHANNEL_GAINS` as needed. Map entries are device output indexes; outputs past the end of the map stay silent.
+> 5. Place audio files with 4 channels (WAV/FFmpeg quad order: FL FR BL BR) in `audio/quad/`. On a successful load the log looks like `4 file ch → 6 device ch` and `surround via mixer-multichannel`.
 
 ### SECONDARY WINDOW
 
@@ -150,7 +187,7 @@ The secondary window shares a GL context with the main window and runs on the sa
 
 ## WINDOW CONFIG
 
-These settings belong in the window config selected by `WINDOW_CONFIG`. Section order below matches the canonical window configs: canvas size, layout generation, transitions, select filters, layout structure, audio routing, and the key video.
+These settings belong in the window config selected by `WINDOW_CONFIG`. Section order below matches the canonical window configs: canvas size, layout generation, transitions, select filters, layout structure, and the key video.
 
 ### FOUNDATIONAL CONFIG OPTIONS
 
@@ -359,47 +396,6 @@ The Break Box system allows a single large slot to be replaced during layout gen
 **BREAK_BOX_FILL_ATTEMPTS** = How many times the algorithm will try to fill the break box at the current target item count before stepping down by one and trying with one fewer sub-item. If no valid arrangement is found at count N after this many tries it attempts N-1, then N-2, and so on down to `BREAK_BOX_MIN_ITEMS`. (default = 5)
 
 For a break to be accepted, the sub-items must together cover at least 99% of the original slot's area — essentially no visible gaps inside the break box. (Formerly `BREAK_BOX_COVERAGE_THRESHOLD = 0.99`.)
-
-### AUDIO
-
-Each arrangement plays one audio file tied to its key video. The app reads the key video's `cluster_no` value from `installation.csv`, then searches `AUDIO_PATH` for any file whose name contains that string. The first match is played looping for the duration of the arrangement. If no matching file is found, the arrangement plays silently. `AUDIO_PATH` and the output device name (`AUDIO_DEVICE`) are set in system config.
-
-During a transition, the current audio fades out at the start of the visual fade, and the new audio fades in from silence once the screen is black.
-
-**AUDIO_FADE_DURATION** = Duration in seconds for the audio fade in and fade out during a transition. Set to `0` for an instant audio cut while the visuals still fade. (default = 1.0)
-
-**AUDIO_SURROUND** = Options: [true, false] When `true`, file channels are copied onto device outputs using `AUDIO_CHANNEL_MAP` (or straight through, if the map is empty) and the mixer's link to that device is opened at the device's real channel count. This is required because the mixer otherwise downmixes to stereo. A Scarlett 4i4 reports 6 channels (analog outputs 1–4 plus loopback on 5–6); the four file channels land on analog 1–4 and the loopback pair stays silent. The file is resampled to the device sample rate. The device must report at least 4 channels, or the app logs an error and does not play that file. A file with fewer than 4 channels falls back to its native format. When `false`, audio plays in the file's native stereo (or mono) format. (default = false)
-
-**AUDIO_CHANNEL_MAP** = Defines, for each output channel position, which **source file channel** to read from (0-based index). This lets you reorder channels without re-exporting the audio file. The number of entries should match the output channel count (2 for stereo, 4 for quad). Entries beyond the output channel count are ignored. If this setting is omitted or left empty, a pass-through identity map is used (output channel N reads from source channel N).
-
-The quad output channel order when `AUDIO_SURROUND = true` follows the WAV/FFmpeg standard:
-
-
-| Output index | Speaker     | Abbreviation |
-| ------------ | ----------- | ------------ |
-| 0            | Front Left  | FL           |
-| 1            | Front Right | FR           |
-| 2            | Back Left   | BL           |
-| 3            | Back Right  | BR           |
-
-
-The clockwise room cycle (FL → FR → BR → BL) maps to indices `0, 1, 3, 2`.
-
-**Example** — swap back left and back right: `AUDIO_CHANNEL_MAP = [0, 1, 3, 2]`
-
-**AUDIO_CHANNEL_GAINS** = Per-output-channel gain multiplier. Each value is applied to the corresponding output channel's samples at load time (not in real time), so there is no CPU overhead during playback. Values range from `0.0` (silence) to `1.0` (full). Values above `1.0` are technically valid but may clip. The number of entries should match the output channel count; entries beyond that are ignored. If omitted, all channels play at gain `1.0`.
-
-**Example** — pull back the rear speakers slightly: `AUDIO_CHANNEL_GAINS = [1.0, 1.0, 0.8, 0.8]`
-
-> **Quad setup checklist:**
->
-> 1. Connect your 4-channel interface or amplifier.
-> 2. Open **Audio MIDI Setup** and confirm the device's output stream. A Scarlett 4i4 4th Gen stays at 6 channels (analog 1–4, loopback 5–6); do not try to force it to 4. Match the sample rate you want to play at (usually 48000 Hz).
-> 3. Set `AUDIO_DEVICE` in `system_config.txt` to the exact device name shown (e.g. `Scarlett 4i4 4th Gen`). See Audio device under System config.
-> 4. Set `AUDIO_SURROUND = true` and configure `AUDIO_CHANNEL_MAP` / `AUDIO_CHANNEL_GAINS` as needed. Map entries are device output indexes; outputs past the end of the map stay silent.
-> 5. Provide audio files with 4 channels (WAV/FFmpeg quad order: FL FR BL BR) in the `AUDIO_PATH` folder. On a successful load the log looks like `4 file ch → 6 device ch` and `surround via mixer-multichannel`.
-
-
 
 ### KEY VIDEO
 
