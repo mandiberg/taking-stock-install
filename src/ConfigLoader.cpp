@@ -315,6 +315,9 @@ bool ConfigLoader::load(const std::string& path, BinSorterConfig& out) {
             *p = (configDir / *p).lexically_normal().string();
     }
 
+    if (!out.audioPath.empty())
+        out.audioPath = (std::filesystem::path(out.audioPath) / (out.audioSurround ? "quad" : "stereo")).string();
+
     // Warn about overlapping EXPAND_RANGEs (first match wins, but overlap is likely a mistake)
     const auto& ranges = out.expandRanges;
     for (size_t i = 0; i < ranges.size(); ++i) {
