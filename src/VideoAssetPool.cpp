@@ -311,7 +311,9 @@ bool VideoAssetPool::ratioMatches(float videoRatio, float targetAspect) const {
     if (ratioBucket(videoRatio) == ratioBucket(targetAspect))
         return true;
 
-    const float tolerance = 1.f / ratioScale();
+    // Packer ratios and CSV ratios can land on opposite sides of a floor
+    // boundary. At the default precision, tolerate 0.02 for this rounding edge.
+    const float tolerance = 2.f / ratioScale();
     return std::fabs(videoRatio - targetAspect) <= tolerance + 1e-6f;
 }
 
