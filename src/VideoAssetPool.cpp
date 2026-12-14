@@ -194,6 +194,15 @@ bool VideoAssetPool::loadFromCsv(const std::string& csvPath) {
         ofLogNotice("VideoAssetPool") << "Discarded " << discardedCount
             << " videos shorter than " << minDuration << "s (MIN_VIDEO_LENGTH)";
 
+    int durationCount = 0;
+    for (const auto& video : videos)
+        if (video.duration > 0.f) ++durationCount;
+    if (durationCount == 0)
+        ofLogWarning("VideoAssetPool") << "No positive durations found in CSV; KEY_VIDEO and key-audio timing will be unavailable";
+    else if (durationCount < (int)videos.size())
+        ofLogWarning("VideoAssetPool") << durationCount << " of " << videos.size()
+            << " videos have positive duration values";
+
     // Build scale-variant lookup: baseVideoId -> all indices in videos[]
     scaleVariantsByBase.clear();
     for (size_t i = 0; i < videos.size(); ++i)
@@ -326,7 +335,9 @@ bool VideoAssetPool::passesObjectFilter(const VideoEntry& entry) const {
 
 VideoEntry VideoAssetPool::getVideoEntry(int wr, int hr, int slotW, int slotH) {
     if (videos.empty()) return {};
-    float targetAspect = (hr > 0) ? (float)wr / hr : 0.f;
+    float targetAspect = (slotW > 0 && slotH > 0)
+        ? (float)slotW / slotH
+        : ((hr > 0) ? (float)wr / hr : 0.f);
 
     std::string key = std::to_string(wr) + "_" + std::to_string(hr);
     std::vector<size_t>& available = availableByRatioKey[key];
@@ -376,7 +387,9 @@ VideoEntry VideoAssetPool::getVideoEntry(int wr, int hr, int slotW, int slotH) {
 
 VideoEntry VideoAssetPool::getVideoEntryWithMinDuration(int wr, int hr, float minDuration, int slotW, int slotH) {
     if (videos.empty()) return {};
-    float targetAspect = (hr > 0) ? (float)wr / hr : 0.f;
+    float targetAspect = (slotW > 0 && slotH > 0)
+        ? (float)slotW / slotH
+        : ((hr > 0) ? (float)wr / hr : 0.f);
     std::string key = std::to_string(wr) + "_" + std::to_string(hr);
     std::vector<size_t>& available = availableByRatioKey[key];
 
@@ -426,7 +439,9 @@ bool VideoAssetPool::hasVideosFor(int wr, int hr) const {
     if (videos.empty()) return false;
     float targetAspect = (hr > 0) ? (float)wr / hr : 0.f;
     for (const auto& v : videos) {
-        if (ratioMatches(v.ratio, targetAspect) && passesObjectFilter(v))
+        if ((ratioMatches(v.ratio, targetAspect)
+             || std::fabs(v.ratio - targetAspect) <= 0.02f)
+            && passesObjectFilter(v))
             return true;
     }
     return false;
