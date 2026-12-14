@@ -308,7 +308,11 @@ int VideoAssetPool::ratioBucket(float ratio) const {
 }
 
 bool VideoAssetPool::ratioMatches(float videoRatio, float targetAspect) const {
-    return ratioBucket(videoRatio) == ratioBucket(targetAspect);
+    if (ratioBucket(videoRatio) == ratioBucket(targetAspect))
+        return true;
+
+    const float tolerance = 1.f / ratioScale();
+    return std::fabs(videoRatio - targetAspect) <= tolerance + 1e-6f;
 }
 
 bool VideoAssetPool::passesObjectFilter(const VideoEntry& entry) const {
@@ -335,9 +339,7 @@ bool VideoAssetPool::passesObjectFilter(const VideoEntry& entry) const {
 
 VideoEntry VideoAssetPool::getVideoEntry(int wr, int hr, int slotW, int slotH) {
     if (videos.empty()) return {};
-    float targetAspect = (slotW > 0 && slotH > 0)
-        ? (float)slotW / slotH
-        : ((hr > 0) ? (float)wr / hr : 0.f);
+    float targetAspect = (hr > 0) ? (float)wr / hr : 0.f;
 
     std::string key = std::to_string(wr) + "_" + std::to_string(hr);
     std::vector<size_t>& available = availableByRatioKey[key];
@@ -387,9 +389,7 @@ VideoEntry VideoAssetPool::getVideoEntry(int wr, int hr, int slotW, int slotH) {
 
 VideoEntry VideoAssetPool::getVideoEntryWithMinDuration(int wr, int hr, float minDuration, int slotW, int slotH) {
     if (videos.empty()) return {};
-    float targetAspect = (slotW > 0 && slotH > 0)
-        ? (float)slotW / slotH
-        : ((hr > 0) ? (float)wr / hr : 0.f);
+    float targetAspect = (hr > 0) ? (float)wr / hr : 0.f;
     std::string key = std::to_string(wr) + "_" + std::to_string(hr);
     std::vector<size_t>& available = availableByRatioKey[key];
 
@@ -439,9 +439,7 @@ bool VideoAssetPool::hasVideosFor(int wr, int hr) const {
     if (videos.empty()) return false;
     float targetAspect = (hr > 0) ? (float)wr / hr : 0.f;
     for (const auto& v : videos) {
-        if ((ratioMatches(v.ratio, targetAspect)
-             || std::fabs(v.ratio - targetAspect) <= 0.02f)
-            && passesObjectFilter(v))
+        if (ratioMatches(v.ratio, targetAspect) && passesObjectFilter(v))
             return true;
     }
     return false;
