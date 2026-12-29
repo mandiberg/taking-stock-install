@@ -1,6 +1,6 @@
 # CONFIG README
 
-### Last updated by Tench C 10.07.26
+### Last updated by Michael M 12.29.26
 
 All config lives in `config/`, alongside this README, and is split across two files. Each line is used for a different setting, and lines that begin with a # indicate a comment line. This README is a guide to what each specific config option does. Config is read every time the app starts, so changes only need an app restart, not a rebuild (you do not need to run the `make` command, only `make RunRelease`).
 
@@ -18,7 +18,7 @@ config/
   custom_configs/            <- user-made window config variations
 ```
 
-**system_config.txt** holds the settings that belong to the machine and installation rather than to a particular display setup. It is always loaded from `config/system_config.txt`. It selects which window config to load with `WINDOW_CONFIG` (see System config).
+**system_config.txt** holds the settings that belong to the machine and installation rather than to a particular display setup. It is always loaded from `config/system_config.txt`. It selects which window config to load with `WINDOW_CONFIG` (see System config). The change from standard grid mode to 1x1/grid of one mode for single monitor display you must change the `WINDOW_CONFIG` in the system config to point to a custom config file.
 
 **Window configs** hold the settings for one display/installation template (canvas size, layout generation, select filters, and so on). Canonical templates live in `canonical_configs/`; your own variations go in `custom_configs/`. Copy a canonical file into `custom_configs/` and give it a new name to make a variation.
 

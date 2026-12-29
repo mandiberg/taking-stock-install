@@ -1,5 +1,5 @@
 # Taking Stock Install
-### Last Updated by Tench Cholnoky 10.16.2026
+### Last Updated by Michael 12.29.2026
 
 ## INTRO
 
@@ -13,6 +13,10 @@ Folders you will edit:
 - `audio/` — audio files matched to those videos
 - `config/` — machine settings and window templates
 - `python_utils/` — scripts for stand-in audio and rescaling videos
+
+## QUICK START
+
+If you are working with a computer that came with the software and media files already installed, please read the CONFIG section below, before navigating to the app folder, and running with `make RunRelease`.
 
 ## SETUP
 
@@ -48,6 +52,10 @@ TAKING_STOCK_VIDEO_SOURCE=asset_reader make RunRelease
 The console logs `Video frame source: video_output` or `Video frame source: asset_reader` when the first video loads. Unset the variable (or set it to `video_output`) to use the new path again.
 
 The app also writes Mach port-space breakdowns to `bin/data/diagnostics/portspace_<run>_startup.txt` and one file per 24 hours of uptime (`..._day_1.txt`, `..._day_2.txt`, etc.). Each file records counts by right type and the active port names, types, user-reference counts, and object identifiers, for comparing what accumulates over a long run.
+
+For attribution, `bin/data/diagnostics/portevents_<run>.txt` samples video loads and closes, deferred slot destruction, audio stops, and audio load/play operations. After a one-minute warmup, each event type is sampled at most once every 15 minutes. A sample records port counts before and after the operation, the names, object IDs and right types added or removed immediately afterward, and which immediately added identities are still present at a follow-up at least 60 seconds later. It also records identities first observed at the follow-up, which could reflect delayed work or unrelated activity. Each snapshot reports its collection time in milliseconds. Audio load/play samples record whether the load succeeded, not whether playback was audible.
+
+These are process-wide snapshots: background work can overlap a sampled operation, asynchronous changes may occur after the immediate snapshot, and port identities may be reused. Correlation and survival do not prove which framework created a port. A missing follow-up means it was not captured (for example, because the app stopped or the query failed). Daily port-space snapshots and the existing per-minute performance log remain enabled as before.
 
 When running make for the first time on a new device, you may be prompted to install Command Line Tools. Follow this dialog box's instructions. FYI, your terminal may output this error:
 
@@ -86,7 +94,7 @@ The csv is produced in the takingstock repo by `make_video.py` (mode 1) and `mer
 
 `audio/` holds one file per cluster you want to hear. The app reads the key video's `cluster_no` from `installation.csv` and plays the first file in this folder whose name contains that string. If nothing matches, that arrangement is silent.
 
-Name files so the cluster id is in the filename. Matching, fade, surround, and channel settings are described under AUDIO in [config/configREADME.md](config/configREADME.md).
+Name files so the cluster id is in the filename. Matching, fade, surround, and channel settings are described under AUDIO in [config/README.md](config/README.md).
 
 If setting up audio with the Scarlette 4i4 from Focusrite, install Focusrite Control 2 from https://downloads.focusrite.com/focusrite/scarlett-4th-gen/scarlett-4i4-4th-gen
 
@@ -102,7 +110,7 @@ Generated files are saved in `arrangements/`. The name looks like this:
 
 That is aspect ratio (width/height), then `s` plus a hash of the generation settings, then how many arrangements are in the file.
 
-The hash comes from the generation settings in the selected window config and from **[config option]** - RATIO_ROUND_DECIMALS in `config/system_config.txt`. On startup the app reuses a file only when both the aspect ratio and the hash match. The current hash is printed in the startup log. Which settings are included is listed under ARRANGEMENTS CACHE in [config/configREADME.md](config/configREADME.md).
+The hash comes from the generation settings in the selected window config and from **[config option]** - RATIO_ROUND_DECIMALS in `config/system_config.txt`. On startup the app reuses a file only when both the aspect ratio and the hash match. The current hash is printed in the startup log. Which settings are included is listed under ARRANGEMENTS CACHE in [config/README.md](config/README.md).
 
 To force a new set, delete the arrangement file for that aspect ratio. When a new set is saved, every other arrangement file for the same aspect ratio is deleted. Files for other aspect ratios are left alone.
 
@@ -110,11 +118,15 @@ You may also see a file like `1.333_arrangements_inputs.fingerprint`. That file 
 
 ## CONFIG
 
+The most important config changes you need to control are setting the display type and size. The two types of displays are a projection of grids with many videos, and a monitor with only one video, which is called a grid of one, or 1x1 in the code. The size is how many pixels are being displayed. For projection, this will be custom based on the wall dimensions and projector throw. For monitor, this will be pixel dimensions of HD or 4K. 
+
 All settings live in `config/`. `config/system_config.txt` is always loaded. Its **[config option]** - WINDOW_CONFIG line picks the window template. Shipped templates are in `config/canonical_configs/`. Your own variations go in `config/custom_configs/`. If the same setting appears in both files, `system_config.txt` wins.
+
+To switch between display type, you need to change the value of the `WINDOW_CONFIG` variable to point to the correct window config file, ie: `WINDOW_CONFIG = custom_configs/window_config_1x1_hz_arms.txt`. To change the display size, adjust `BOX_WIDTH` and `BOX_HEIGHT`
 
 The app reads config on every launch, so a settings change needs a restart, not a rebuild.
 
-Every option is documented in [config/configREADME.md](config/configREADME.md).
+Every option is documented in [config/README.md](config/README.md).
 
 ## PYTHON UTILS
 
